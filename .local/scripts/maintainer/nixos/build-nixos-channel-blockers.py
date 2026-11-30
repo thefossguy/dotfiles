@@ -137,7 +137,7 @@ def main() -> int:
                 if nix_build_individually_process.returncode != 0:
                     logging.warning("The command to create the GC root for derivation '{}' failed".format(nix_derivation_instantiated.drv_path))
             else:
-                logging.warning("The derivation '{}' was not built".format(nix_derivation_instantiated.drv_path))
+                logging.warning("The derivation '{}' failed to build".format(nix_derivation_instantiated.drv_path))
 
     return 0
 
