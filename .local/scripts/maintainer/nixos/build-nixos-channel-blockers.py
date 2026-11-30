@@ -57,7 +57,6 @@ def get_prepared_nixpkgs_tree(pr_number: int) -> str:
                     sys.exit(1)
                 case _:
                     xdg_cache_home = "{}/.cache".format(home)
-                    return xdg_cache_home
         case _:
             pass
     prepared_nixpkgs_tree = "{}/nixpkgs-review/pr-{}/nixpkgs".format(xdg_cache_home, str(pr_number))
