@@ -66,7 +66,7 @@ def get_prepared_nixpkgs_tree(pr_number: int) -> str:
     return prepared_nixpkgs_tree
 
 def get_nixos_channel_tested_constituents(prepared_nixpkgs_tree: str, nix_systems: list[str], workers: int, max_memory_size: int) -> list[NixDerivation]:
-    nix_eval_jobs_command = ["nix-eval-jobs", "--workers", str(workers), "--max-memory-size", str(max_memory_size), "--argstr", "nixpkgs", prepared_nixpkgs_tree, "--expr",
+    nix_eval_jobs_command = ["nix", "--extra-experimental-features", "flakes", "--extra-experimental-features", "nix-command", "run", "github:nixos/nixpkgs?ref=nixos-unstable-small#nix-eval-jobs", "--", "--workers", str(workers), "--max-memory-size", str(max_memory_size), "--argstr", "nixpkgs", prepared_nixpkgs_tree, "--expr",
         """
         { nixpkgs }:
         let
