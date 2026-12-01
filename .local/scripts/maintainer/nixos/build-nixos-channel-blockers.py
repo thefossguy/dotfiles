@@ -23,6 +23,8 @@ def log_command(command: list[str]):
 def parse_cli_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--pr", required=True, type=int, help="The nixpks PR number")
+    parser.add_argument("--workers", required=True, type=int, help="Passed to the value of `--workers` to `nix-eval-jobs`")
+    parser.add_argument("--max-memory-size", required=True, type=int, help="Passed to the value of `--max-memory-size` to `nix-eval-jobs`")
     args = parser.parse_args()
     return args
 
@@ -63,56 +65,44 @@ def get_prepared_nixpkgs_tree(pr_number: int) -> str:
     os.environ["NIX_PATH"] = "nixpkgs={}".format(prepared_nixpkgs_tree)
     return prepared_nixpkgs_tree
 
-def get_nix_derivation_instantiated(prepared_nixpkgs_tree: str, attribute_path: str) -> NixDerivation:
-    nix_instantiate_command = ["nix-instantiate", "{}/nixos/release-combined.nix".format(prepared_nixpkgs_tree), "-A", attribute_path]
-    log_command(nix_instantiate_command)
-    nix_instantiate_process = subprocess.run(nix_instantiate_command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,)
-    drv_path = nix_instantiate_process.stdout.strip()
-    if not (drv_path.startswith("/nix/store/") and drv_path.endswith(".drv")):
-        logging.error("Could not determine the drvPath of attribute path `{}`".format(attribute_path))
+def get_nixos_channel_tested_constituents(prepared_nixpkgs_tree: str, nix_systems: list[str], workers: int, max_memory_size: int) -> list[NixDerivation]:
+    nix_eval_jobs_command = ["nix-eval-jobs", "--workers", str(workers), "--max-memory-size", str(max_memory_size), "--argstr", "nixpkgs", prepared_nixpkgs_tree, "--expr",
+        """
+        { nixpkgs }:
+        let
+          lib = import "${nixpkgs}/lib";
+          nixosReleaseCombined = import "${nixpkgs}/nixos/release-combined.nix" {};
+        in
+          builtins.listToAttrs (
+            builtins.map (p: {
+              name = p;
+              value = lib.attrsets.getAttrFromPath (lib.strings.splitString "." p) nixosReleaseCombined;
+            }) nixosReleaseCombined.tested.constituents
+          )
+        """
+    ]
+    log_command(nix_eval_jobs_command)
+    nix_eval_jobs_process = subprocess.run(nix_eval_jobs_command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False,)
+    if not nix_eval_jobs_process.stdout:
+        logging.error("Could not determine the constituents of the NixOS channel blockers\n{}".format(nix_eval_jobs_process.stderr))
         sys.exit(1)
-
-    nix_derivation_show_command = ["nix", "--extra-experimental-features", "nix-command", "--extra-experimental-features", "flakes", "derivation", "show", drv_path]
-    log_command(nix_derivation_show_command)
-    nix_derivation_show_process = subprocess.run(nix_derivation_show_command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,)
-    if not nix_derivation_show_process.stdout:
-        logging.error("Could not determine the contents of the derivation '{}' (of attribute path `{}`)".format(drv_path, attribute_path))
-        sys.exit(1)
-
-    derivation_contents = json.loads(nix_derivation_show_process.stdout)
-    derivation_system = derivation_contents["derivations"][drv_path[11:]]["system"]
-    out_path = derivation_contents["derivations"][drv_path[11:]]["outputs"]["out"]["path"]
-    nix_derivation_instantiated = NixDerivation(attribute_path, drv_path, derivation_system, out_path)
-    return nix_derivation_instantiated
-
-def get_nixos_channel_tested_constituents(prepared_nixpkgs_tree: str, nix_systems: list[str]) -> list[NixDerivation]:
-    nixos_channel_tested_constituents_intermediate = []
-    nix_build_command = ["nix-build", "{}/nixos/release-combined.nix".format(prepared_nixpkgs_tree), "-A", "tested", "--no-out-link"]
-    log_command(nix_build_command)
-    nix_build_process = subprocess.run(nix_build_command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,)
-    if not nix_build_process.stdout.startswith("/nix/store/"):
-        logging.error("Could not determine the constituents of the NixOS channel blockers")
-        sys.exit(1)
-
-    with open("{}/nix-support/hydra-aggregate-constituents".format(nix_build_process.stdout.strip()), 'r') as nixos_channel_tested_constituents_file:
-        nixos_channel_tested_constituents_file_contents = nixos_channel_tested_constituents_file.read().strip()
-        nixos_channel_tested_constituents_intermediate = nixos_channel_tested_constituents_file_contents.split(" ")
-
-        if not nixos_channel_tested_constituents_intermediate:
-            logging.error("No constituents of the NixOS channel blockers could be found")
-            sys.exit(1)
 
     nixos_channel_tested_constituents = []
     nixos_channel_tested_constituents_other_systems = []
-    for attribute_path in nixos_channel_tested_constituents_intermediate:
-        nix_derivation_instantiated = get_nix_derivation_instantiated(prepared_nixpkgs_tree, attribute_path)
+    for derivation_info_line in nix_eval_jobs_process.stdout.splitlines():
+        derivation_info = json.loads(derivation_info_line)
+        nix_derivation_instantiated = NixDerivation(derivation_info["attr"][1:-1], derivation_info["drvPath"], derivation_info["system"], derivation_info["outputs"]["out"])
         if nix_derivation_instantiated.derivation_system in nix_systems:
             nixos_channel_tested_constituents.append(nix_derivation_instantiated)
         else:
-            nixos_channel_tested_constituents_other_systems.append([attribute_path, nix_derivation_instantiated.derivation_system])
+            nixos_channel_tested_constituents_other_systems.append(nix_derivation_instantiated)
 
     if nixos_channel_tested_constituents_other_systems:
         logging.warning("These attributes will not be built because they cannot be built by this host: {}".format(nixos_channel_tested_constituents_other_systems))
+
+    if not nixos_channel_tested_constituents:
+        logging.error("No attributes could be found which could be built on this host")
+        sys.exit(1)
 
     return nixos_channel_tested_constituents
 
@@ -121,7 +111,7 @@ def main() -> int:
     args = parse_cli_arguments()
     prepared_nixpkgs_tree = get_prepared_nixpkgs_tree(args.pr)
     nix_systems = get_nix_systems()
-    nixos_channel_tested_constituents = get_nixos_channel_tested_constituents(prepared_nixpkgs_tree, nix_systems)
+    nixos_channel_tested_constituents = get_nixos_channel_tested_constituents(prepared_nixpkgs_tree, nix_systems, args.workers, args.max_memory_size)
 
     nix_build_everything_command = ["nix-build", "--keep-going", "--out-link", "/tmp/gc-roots/result", "--max-jobs", "1"]
     nix_build_everything_command.extend([x.drv_path for x in nixos_channel_tested_constituents])
