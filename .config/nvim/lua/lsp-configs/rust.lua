@@ -1,7 +1,7 @@
 vim.lsp.config["rust"] = {
   cmd = { "rust-analyzer" },
   filetypes = { "rust" },
-  root_markers = { ".git" },
+  root_markers = { "Cargo.toml" },
   on_attach = function (client, bufnr) vim.lsp.inlay_hint.enable (true, { bufnr = bufnr }) end,
   settings = {
     ["rust-analyzer"] = {
