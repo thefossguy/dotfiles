@@ -23,10 +23,42 @@ def log_command(command: list[str]):
 def parse_cli_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--pr", required=True, type=int, help="The nixpks PR number")
-    parser.add_argument("--workers", required=True, type=int, help="Passed to the value of `--workers` to `nix-eval-jobs`")
-    parser.add_argument("--max-memory-size", required=True, type=int, help="Passed to the value of `--max-memory-size` to `nix-eval-jobs`")
     args = parser.parse_args()
     return args
+
+def get_host_threads() -> int:
+    threads = 0
+    if os.cpu_count():
+        threads = os.cpu_count()
+    if threads == 0:
+        logging.error("Could not determine the number of threads")
+        sys.exit(1)
+    return threads
+
+def get_host_memory() -> int:
+    sc_phys_pages = os.sysconf("SC_PHYS_PAGES")
+    if not sc_phys_pages:
+        logging.error("The value of `SC_PHYS_PAGES` could not be read")
+        sys.exit(1)
+    if sc_phys_pages == 0:
+        logging.error("The value of `SC_PHYS_PAGES` was read as `0`")
+        sys.exit(1)
+
+    sc_page_size = os.sysconf("SC_PAGE_SIZE")
+    if not sc_page_size:
+        logging.error("The value of `SC_PAGE_SIZE` could not be read")
+        sys.exit(1)
+    if sc_page_size == 0:
+        logging.error("The value of `SC_PAGE_SIZE` was read as `0`")
+        sys.exit(1)
+
+    memory = sc_phys_pages * sc_page_size
+    memory_in_mib = memory / 1024 / 1024
+    if memory_in_mib < 4095:
+        logging.error("Memory is less than 4GiB")
+        sys.exit(1)
+
+    return memory
 
 def get_nix_systems() -> list[str]:
     nix_systems = []
@@ -111,7 +143,9 @@ def main() -> int:
     args = parse_cli_arguments()
     prepared_nixpkgs_tree = get_prepared_nixpkgs_tree(args.pr)
     nix_systems = get_nix_systems()
-    nixos_channel_tested_constituents = get_nixos_channel_tested_constituents(prepared_nixpkgs_tree, nix_systems, args.workers, args.max_memory_size)
+    workers = get_host_threads() * 2
+    max_memory_size = get_host_memory() / 2
+    nixos_channel_tested_constituents = get_nixos_channel_tested_constituents(prepared_nixpkgs_tree, nix_systems, workers, max_memory_size)
 
     nix_build_everything_command = ["nix-build", "--keep-going", "--out-link", "/tmp/gc-roots/result", "--max-jobs", "1"]
     nix_build_everything_command.extend([x.drv_path for x in nixos_channel_tested_constituents])
