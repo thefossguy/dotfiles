@@ -23,6 +23,7 @@ def log_command(command: list[str]):
 def parse_cli_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--pr", required=True, type=int, help="The nixpks PR number")
+    parser.add_argument("--nixpkgs", type=str, help="Path to nixpkgs")
     args = parser.parse_args()
     return args
 
@@ -79,7 +80,10 @@ def get_nix_systems() -> list[str]:
 
     return nix_systems
 
-def get_prepared_nixpkgs_tree(pr_number: int) -> str:
+def get_prepared_nixpkgs_tree(args: argparse.Namespace, pr_number: int) -> str:
+    if args.nixpkgs:
+        return args.nixpkgs
+
     xdg_cache_home = os.getenv("XDG_CACHE_HOME")
     match xdg_cache_home:
         case "" | None:
